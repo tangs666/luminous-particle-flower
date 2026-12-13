@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>绚丽手控粒子花 v2.0 - 双引擎 24,000 粒子版</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background-color: #1a1a1a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #ffffff; user-select: none;
+    }
+    #canvas-container {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      background: radial-gradient(circle at 50% 50%, #241922 0%, #1a1a1a 62%, #141414 100%);
+    }
+    #camera-preview {
+      position: fixed; top: 16px; right: 16px; width: 200px; height: 150px;
+      border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 6px;
+      overflow: hidden; background-color: #111111; z-index: 20;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+    }
+    #webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+    #hand-overlay { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; }
+    #preview-label {
+      position: absolute; left: 6px; bottom: 4px; font-size: 12px; line-height: 1.2;
+      color: #ffffff; padding: 2px 5px; border-radius: 3px;
+      background: rgba(0, 0, 0, 0.48); pointer-events: none; z-index: 2;
+    }
+    #status-banner {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      padding: 8px 18px; border-radius: 999px; font-size: 13px; color: #ffd1dc;
+      background: rgba(26, 26, 26, 0.85); border: 1px solid rgba(255, 105, 180, 0.5);
+      backdrop-filter: blur(8px); z-index: 20; transition: opacity 0.3s ease; white-space: nowrap; pointer-events: none;
+    }
+    #status-banner.hidden { opacity: 0; }
+    #hud-info {
+      position: fixed; top: 16px; left: 16px; font-size: 12px;
+      color: rgba(255, 255, 255, 0.8); background: rgba(18, 16, 20, 0.65);
+      border: 1px solid rgba(255, 209, 220, 0.2); border-radius: 8px;
+      padding: 10px 14px; line-height: 1.7; z-index: 20; backdrop-filter: blur(8px); min-width: 240px;
+    }
+    #hud-info strong { color: #ffd1dc; font-weight: 600; }
+    .hud-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .hud-controls { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
+    .slider-wrap { display: flex; align-items: center; gap: 8px; }
+    .slider-wrap input[type="range"] { flex: 1; accent-color: #ff69b4; cursor: pointer; }
+    .btn-row { display: flex; gap: 6px; }
+    .mini-btn {
+      flex: 1; padding: 4px 8px; font-size: 11px; color: #ffd1dc;
+      background: rgba(255, 105, 180, 0.16); border: 1px solid rgba(255, 105, 180, 0.4);
+      border-radius: 4px; cursor: pointer;
+    }
+    .mini-btn.active { background: rgba(255, 105, 180, 0.55); color: #ffffff; }
+    .mode-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; background: rgba(255, 105, 180, 0.22); color: #ffd1dc; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="hud-info">
+    <div class="hud-row">
+      <span>绚丽粒子花 <strong>v2.0</strong> · <strong>24,000</strong> 粒子</span>
+      <span class="mode-badge" id="engine-badge">初始化中</span>
+    </div>
+    <div>当前半径：<strong id="radius-value">175</strong> px · 状态：<strong id="gesture-state">等待识别</strong></div>
+    <div class="hud-controls">
+      <div class="slider-wrap">
+        <span style="opacity: 0.75;">绽放度</span>
+        <input id="bloom-slider" type="range" min="0" max="100" value="55" />
+        <span id="bloom-percent" style="width: 32px; text-align: right; color: #ffd1dc;">55%</span>
+      </div>
+      <div class="btn-row">
+        <button id="btn-demo" class="mini-btn" type="button">自动呼吸演示</button>
+        <button id="btn-reset-cam" class="mini-btn" type="button">重置视角</button>
+      </div>
+    </div>
+  </div>
+  <div id="camera-preview">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="hand-overlay" width="200" height="150"></canvas>
+    <span id="preview-label">手部预览</span>
+  </div>
+  <div id="status-banner">请确保摄像头正常且手部在画面中</div>
+
+  <script>
+    (function () {
+      const engineBadge = document.getElementById('engine-badge');
+      function loadScript(url, timeoutMs = 8000) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script'); s.src = url; s.crossOrigin = 'anonymous';
+          let done = false;
+          const t = setTimeout(() => { if (!done) { done = true; s.remove(); reject(new Error('timeout')); } }, timeoutMs);
+          s.onload = () => { if (!done) { done = true; clearTimeout(t); resolve(url); } };
+          s.onerror = () => { if (!done) { done = true; clearTimeout(t); s.remove(); reject(new Error('err')); } };
+          document.head.appendChild(s);
+        });
+      }
+      async function loadFromMirrors(urls, ms = 7000) {
+        for (const u of urls) { try { await loadScript(u, ms); return u; } catch (e) {} }
+        return null;
+      }
+      (async () => {
+        const ok = await loadFromMirrors([
+          'https://fastly.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
+          'https://gcore.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
+          'https://unpkg.com/three@0.128.0/build/three.min.js'
+        ]);
+        if (!ok) { engineBadge.textContent = '3D引擎失败'; return; }
+        await loadFromMirrors([
+          'https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',
+          'https://gcore.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',
+          'https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js'
+        ]);
+        startApp(loadFromMirrors);
+      })();
+    })();
+
+    function startApp(loadFromMirrors) {
+      const CONFIG = { coreParticles: 2400, petalParticles: 18400, auraParticles: 3200, minRadius: 50, maxRadius: 300, glowIntensity: 0.5 };
+      const TOTAL = CONFIG.coreParticles + CONFIG.petalParticles + CONFIG.auraParticles;
+      const container = document.getElementById('canvas-container');
+      const videoEl = document.getElementById('webcam');
+      const overlayCanvas = document.getElementById('hand-overlay');
+      const overlayCtx = overlayCanvas.getContext('2d');
+      const statusBanner = document.getElementById('status-banner');
+      const radiusValueEl = document.getElementById('radius-value');
+      const gestureStateEl = document.getElementById('gesture-state');
+      const engineBadge = document.getElementById('engine-badge');
+      const bloomSlider = document.getElementById('bloom-slider');
+      const bloomPercentEl = document.getElementById('bloom-percent');
+      const btnDemo = document.getElementById('btn-demo');
+      const btnResetCam = document.getElementById('btn-reset-cam');
+
+      const scene = new THREE.Scene();
+      const FOV = 45;
+      const camera = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 1, 6000);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setClearColor(0x000000, 0);
+      container.appendChild(renderer.domElement);
+
+      const controls = typeof THREE.OrbitControls !== 'undefined' ? new THREE.OrbitControls(camera, renderer.domElement) : null;
+      if (controls) { controls.enableDamping = true; controls.dampingFactor = 0.06; }
+
+      function resetCameraView() {
+        const z = (window.innerHeight / 2) / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+        camera.position.set(0, -z * 0.28, z * 0.96);
+        camera.lookAt(0, 0, 0);
+        if (controls) { controls.target.set(0, 0, 0); controls.update(); }
+      }
+      resetCameraView();
+      btnResetCam.addEventListener('click', resetCameraView);
+
+      const positions = new Float32Array(TOTAL * 3);
+      const petalInfos = new Float32Array(TOTAL * 4);
+      const randoms = new Float32Array(TOTAL * 3);
+      const colors = new Float32Array(TOTAL * 3);
+      const cGold = new THREE.Color('#fff4d2'), cPearl = new THREE.Color('#ffe8ef'), cLight = new THREE.Color('#ffd1dc'), cRose = new THREE.Color('#ff69b4'), cDeep = new THREE.Color('#e0218a');
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      let idx = 0;
+
+      for (let i = 0; i < CONFIG.coreParticles; i++, idx++) {
+        const u = Math.sqrt(i / CONFIG.coreParticles), v = Math.random();
+        positions[idx * 3] = u; positions[idx * 3 + 1] = v; positions[idx * 3 + 2] = 0;
+        petalInfos[idx * 4] = i * goldenAngle; petalInfos[idx * 4 + 3] = 0;
+        const col = cGold.clone().lerp(cLight, u * 0.72);
+        colors[idx * 3] = col.r; colors[idx * 3 + 1] = col.g; colors[idx * 3 + 2] = col.b;
+        randoms[idx * 3] = 3.0 + Math.random() * 3.5; randoms[idx * 3 + 1] = Math.random() * Math.PI * 2; randoms[idx * 3 + 2] = v > 0.82 ? 1 : 0.4;
+      }
+
+      const tiers = [
+        { count: 2400, petals: 6, l: 0.08, o: 0.0 }, { count: 3200, petals: 8, l: 0.30, o: 0.39 },
+        { count: 3900, petals: 10, l: 0.54, o: 0.18 }, { count: 4300, petals: 12, l: 0.78, o: 0.48 }, { count: 4600, petals: 16, l: 1.00, o: 0.12 }
+      ];
+      for (const tier of tiers) {
+        const hw = (Math.PI / tier.petals) * 0.98;
+        for (let i = 0; i < tier.count; i++, idx++) {
+          const u = Math.pow(Math.random(), 0.74);
+          const edge = Math.random() < 0.2;
+          const v = edge ? ((Math.random() < 0.5 ? -1 : 1) * (0.92 + Math.random() * 0.08)) : (Math.random() * 2 - 1);
+          positions[idx * 3] = u; positions[idx * 3 + 1] = v; positions[idx * 3 + 2] = tier.l;
+          petalInfos[idx * 4] = ((i % tier.petals) / tier.petals) * Math.PI * 2 + tier.o;
+          petalInfos[idx * 4 + 1] = hw; petalInfos[idx * 4 + 2] = tier.l; petalInfos[idx * 4 + 3] = 1;
+          const col = cLight.clone().lerp(cRose, Math.min(u * 0.85 + tier.l * 0.3, 1));
+          if (u > 0.75) col.lerp(cDeep, (u - 0.75) * 2);
+          if (edge) col.lerp(cPearl, 0.38);
+          colors[idx * 3] = col.r; colors[idx * 3 + 1] = col.g; colors[idx * 3 + 2] = col.b;
+          randoms[idx * 3] = (edge ? 3.8 : 2.6) + Math.random() * 2.6; randoms[idx * 3 + 1] = Math.random() * Math.PI * 2; randoms[idx * 3 + 2] = edge ? 0.95 : 0.35;
+        }
+      }
+
+      for (let i = 0; i < CONFIG.auraParticles && idx < TOTAL; i++, idx++) {
+        positions[idx * 3] = 0.25 + Math.pow(Math.random(), 0.7) * 1.15;
+        positions[idx * 3 + 1] = (Math.random() - 0.5) * 2.0;
+        petalInfos[idx * 4] = Math.random() * Math.PI * 2; petalInfos[idx * 4 + 1] = 0.15 + Math.random() * 0.35; petalInfos[idx * 4 + 3] = 2;
+        const col = cLight.clone().lerp(cRose, Math.random());
+        colors[idx * 3] = col.r; colors[idx * 3 + 1] = col.g; colors[idx * 3 + 2] = col.b;
+        randoms[idx * 3] = 1.8 + Math.random() * 4.0; randoms[idx * 3 + 1] = Math.random() * Math.PI * 2; randoms[idx * 3 + 2] = 0.85;
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('aPetalInfo', new THREE.BufferAttribute(petalInfos, 4));
+      geometry.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 }, uOpenness: { value: 0.55 }, uMinRadius: { value: 50 }, uMaxRadius: { value: 300 },
+          uGlowIntensity: { value: 0.5 }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }
+        },
+        vertexShader: `
+          attribute vec4 aPetalInfo; attribute vec3 aRandom;
+          uniform float uTime; uniform float uOpenness; uniform float uMinRadius; uniform float uMaxRadius; uniform float uPixelRatio;
+          varying vec3 vColor; varying float vAlpha; varying float vHighlight;
+          const float PI = 3.14159265359;
+          void main() {
+            float u = position.x; float v = position.y; float l = position.z;
+            float ang0 = aPetalInfo.x; float hw = aPetalInfo.y; float pt = aPetalInfo.w;
+            float rCur = mix(uMinRadius, uMaxRadius, uOpenness);
+            vec3 pos = vec3(0.0); float alpha = 1.0;
+            if (pt < 0.5) {
+              float r = u * rCur * 0.22 + v * u * (8.0 + 24.0 * uOpenness);
+              pos = vec3(cos(ang0 + uTime * 0.12) * r, sin(ang0 + uTime * 0.12) * r, (1.0 - u * 0.65) * (18.0 + 34.0 * uOpenness) * v);
+            } else if (pt < 1.5) {
+              float d = (1.0 - l) * 0.34;
+              float lo = clamp((uOpenness - d) / (1.0 - d + 0.001), 0.0, 1.0);
+              lo = lo * lo * (3.0 - 2.0 * lo);
+              float contour = sin(pow(clamp(u, 0.001, 1.0), 0.72) * PI);
+              float elev = mix(mix(0.16, 0.52, l), mix(0.72, 1.62, l), lo) + mix(-0.6 * u * u, 0.35 * sin(u * PI) - 0.3 * u * u * l, lo);
+              float len = u * rCur * mix(0.46, 1.0, l);
+              float ang = ang0 + v * hw * contour * (0.62 + 0.48 * lo) + (1.0 - lo) * 0.7 * u;
+              pos = vec3(cos(ang) * len * sin(elev), sin(ang) * len * sin(elev), len * cos(elev) + (v * v - 0.35) * contour * (10.0 + 18.0 * lo));
+            } else {
+              float ang = ang0 + uTime * hw * (0.45 + 0.65 * uOpenness);
+              float sr = rCur * mix(0.65, 1.18, uOpenness) * u;
+              pos = vec3(cos(ang) * sr, sin(ang) * sr, v * (45.0 + 110.0 * uOpenness));
+              alpha = 0.35 + 0.55 * uOpenness;
+            }
+            vColor = color; vAlpha = alpha; vHighlight = aRandom.z;
+            vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+            gl_PointSize = aRandom.x * uPixelRatio * (820.0 / max(-mv.z, 120.0));
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform float uGlowIntensity; varying vec3 vColor; varying float vAlpha; varying float vHighlight;
+          void main() {
+            float d = length(gl_PointCoord - vec2(0.5)); if (d > 0.5) discard;
+            float core = smoothstep(0.42, 0.04, d);
+            float halo = exp(-d * 5.6) * (uGlowIntensity + vHighlight * 0.45);
+            gl_FragColor = vec4(mix(vColor, vec3(1.0, 0.96, 0.99), core * 0.35) * (1.05 + halo * 1.35), clamp((core * 0.78 + halo * 0.82) * vAlpha, 0.0, 1.0));
+          }
+        `,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexColors: true
+      });
+
+      const flower = new THREE.Points(geometry, material);
+      flower.frustumCulled = false;
+      scene.add(flower);
+
+      let targetOpenness = 0.55, currentOpenness = 0.55, demoMode = false, manualUntil = 0, cameraReady = false, lastSeen = 0;
+      bloomSlider.addEventListener('input', () => { targetOpenness = Number(bloomSlider.value) / 100; demoMode = false; btnDemo.classList.remove('active'); manualUntil = performance.now() + 2500; });
+      btnDemo.addEventListener('click', () => { demoMode = !demoMode; btnDemo.classList.toggle('active', demoMode); });
+
+      function startVisionFallback() {
+        engineBadge.textContent = '本地视觉识别';
+        const c = document.createElement('canvas'); c.width = 80; c.height = 60;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        (function loop() {
+          if (cameraReady && videoEl.readyState >= 2) {
+            ctx.drawImage(videoEl, 0, 0, 80, 60);
+            const data = ctx.getImageData(0, 0, 80, 60).data;
+            let cnt = 0, sx = 0, sy = 0;
+            const px = [], py = [];
+            for (let y = 2; y < 58; y++) for (let x = 2; x < 78; x++) {
+              const i = (y * 80 + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
+              const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+              if (r > 75 && g > 38 && b > 20 && r > g && r > b && cb >= 77 && cb <= 127 && cr >= 133 && cr <= 176) { cnt++; sx += x; sy += y; px.push(x); py.push(y); }
+            }
+            overlayCtx.clearRect(0, 0, 200, 150);
+            if (cnt > 55) {
+              lastSeen = performance.now(); statusBanner.classList.add('hidden');
+              const cx = sx / cnt, cy = sy / cnt;
+              let sd = 0; for (let i = 0; i < cnt; i++) sd += Math.hypot(px[i] - cx, py[i] - cy);
+              const open = THREE.MathUtils.clamp(((sd / cnt) / 60 - 0.14) / 0.22, 0, 1);
+              if (performance.now() > manualUntil) { demoMode = false; targetOpenness = open; }
+              gestureStateEl.textContent = open > 0.65 ? '手掌张开 · 绽放' : (open < 0.35 ? '握拳收拢 · 花苞' : '手势追踪中');
+            } else if (performance.now() - lastSeen > 700) { statusBanner.classList.remove('hidden'); }
+          }
+          requestAnimationFrame(loop);
+        })();
+      }
+
+      (async () => {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+          videoEl.srcObject = stream; await videoEl.play(); cameraReady = true;
+        } catch (e) { engineBadge.textContent = '摄像头异常'; return; }
+        const mirrors = [
+          'https://fastly.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240',
+          'https://gcore.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240',
+          'https://unpkg.com/@mediapipe/hands@0.4.1675469240'
+        ];
+        let base = null;
+        for (const m of mirrors) { if (await loadFromMirrors([m + '/hands.js'], 6000) && typeof Hands !== 'undefined') { base = m; break; } }
+        if (!base) { startVisionFallback(); return; }
+        const hands = new Hands({ locateFile: (f) => `${base}/${f}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.55, minTrackingConfidence: 0.5 });
+        let ready = false, busy = false;
+        hands.onResults((res) => {
+          if (!ready) { ready = true; engineBadge.textContent = 'MediaPipe 已就绪'; }
+          if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+            lastSeen = performance.now(); statusBanner.classList.add('hidden');
+            const lm = res.multiHandLandmarks[0];
+            const palm = Math.max(Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y), 0.001);
+            let sum = 0; for (const k of [4, 8, 12, 16, 20]) sum += Math.hypot(lm[0].x - lm[k].x, lm[0].y - lm[k].y) / palm;
+            const open = THREE.MathUtils.clamp((sum / 5 - 1.02) / 0.9, 0, 1);
+            if (performance.now() > manualUntil) { demoMode = false; targetOpenness = open; }
+            gestureStateEl.textContent = open > 0.65 ? '手掌张开 · 绽放' : (open < 0.35 ? '握拳收拢 · 花苞' : '手势追踪中');
+          } else if (performance.now() - lastSeen > 650) { statusBanner.classList.remove('hidden'); }
+        });
+        setTimeout(() => { if (!ready) startVisionFallback(); }, 9000);
+        (async function loop() {
+          if (cameraReady && videoEl.readyState >= 2 && !busy) { busy = true; try { await hands.send({ image: videoEl }); } finally { busy = false; } }
+          requestAnimationFrame(loop);
+        })();
+      })();
+
+      const clock = new THREE.Clock();
+      (function animate() {
+        requestAnimationFrame(animate);
+        const t = clock.getElapsedTime();
+        if (demoMode) targetOpenness = 0.5 + 0.5 * Math.sin(t * 1.15);
+        currentOpenness += (targetOpenness - currentOpenness) * 0.11;
+        material.uniforms.uTime.value = t;
+        material.uniforms.uOpenness.value = currentOpenness;
+        flower.rotation.z = t * 0.1;
+        radiusValueEl.textContent = Math.round(THREE.MathUtils.lerp(50, 300, currentOpenness));
+        const pct = Math.round(currentOpenness * 100);
+        bloomPercentEl.textContent = pct + '%';
+        if (performance.now() > manualUntil) bloomSlider.value = pct;
+        if (controls) controls.update();
+        renderer.render(scene, camera);
+      })();
+    }
+  </script>
+</body>
+</html>
