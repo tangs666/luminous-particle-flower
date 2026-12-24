@@ -5,6 +5,18 @@
 
 ---
 
+## 🌐 在线体验与支持
+
+可直接在浏览器打开：[立即体验绚丽手控粒子花](https://tangs666.github.io/luminous-particle-flower/)。
+
+觉得项目不错的话，欢迎 [在 GitHub 上点个 Star ⭐](https://github.com/tangs666/luminous-particle-flower)。在线页面左上角也有 Star 入口。
+
+### 发布到 GitHub Pages
+
+仓库已启用 GitHub Pages，从 `main` 分支根目录发布；更改合并到 `main` 后会自动更新。可以在仓库 **Settings → Pages** 查看发布状态。把上面的在线体验链接发给别人即可，浏览器首次打开时需允许摄像头权限才能使用手势识别。
+
+---
+
 ## ✨ 项目简介
 
 本项目基于 **Three.js + 自定义 GLSL 着色器 + MediaPipe Hands** 构建，全部逻辑封装在单个 HTML 文件中，无需本地安装任何构建工具或依赖，下载后用浏览器直接打开即可运行。
